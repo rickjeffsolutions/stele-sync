@@ -1,0 +1,134 @@
+SteleSync Pro — Compliance Notes
+Internal use only. Do not distribute. Legal review pending (has been "pending" since October)
+Last meaningful update: 2024-03-07 / rg
+
+=======================================================================
+COUNTY ORDINANCE REFERENCES
+=======================================================================
+
+Santa Clara County Ord. 18.42.110 — Cemetery Records Digitization
+  - Requires that all headstone transcription data be retained for
+    minimum 72 years from date of entry
+  - Metadata fields must include: plot ID, transcription date, operator
+    ID, source image hash
+  - We are compliant on all of the above EXCEPT source image hash for
+    records imported before v0.6. See CR-2291 below.
+  - 18.42.110(c)(4) specifically calls out third-party sync services —
+    we fall under this clause, confirmed with county clerk Feb 2024
+
+Alameda County Municipal Code 7.60.220 — Digital Preservation Standards
+  - 7.60.220(b): exported data must be in "non-proprietary open format"
+  - Our .stsync format is technically XML under the hood so we're fine,
+    but I want Deborah to formally sign off before I stop worrying
+  - 7.60.220(f): audit logs must be immutable. our current impl writes
+    to postgres with update privileges on the log table which is... bad.
+    niemand will notice until it matters and then we're cooked.
+    TODO: fix before Alameda pilot goes live (it won't go live anyway)
+
+King County (WA) Admin Rule 15-CR-009 — Genealogical Data Handling
+  - living relatives data cannot be stored alongside decedent records
+    without explicit opt-in consent
+  - we currently store next-of-kin contact fields in the same table
+  - this is technically fine if the field is NULL by default but raj
+    confirmed the importer populates it from FH exports automatically
+  - need to revisit. or just add a consent checkbox and call it done.
+
+Maricopa County ARS §32-2194.05 — applicable only for AZ deployments
+  - haven't read this one fully tbh
+  - flagged by Tomasz after the Phoenix demo, he said it matters
+  - 下次让我看一下. or never. probably never given current velocity.
+
+=======================================================================
+CR-2291 — SOURCE IMAGE HASH BACKFILL (FULL RECORD)
+=======================================================================
+
+Change Request: CR-2291
+Opened: 2023-11-14 by rg
+Status: BLOCKED (see below)
+Priority: P1 (compliance-critical per 18.42.110)
+Assigned: rg / Deborah M. (sign-off)
+
+Description:
+  Records ingested prior to SteleSync Pro v0.6.0 (cutoff ~Sept 2023)
+  do not include a SHA-256 hash of the source image file at time of
+  transcription. County Ord. 18.42.110 requires this field be present
+  for all records regardless of ingestion date. Retroactive backfill
+  is required.
+
+Proposed approach:
+  1. Re-fetch original images from connected cemetery system APIs
+  2. Compute SHA-256 at rest (not in transit — Tomasz was wrong about
+     this, we argued about it, I was right, moving on)
+  3. Write hash to stele_records.src_img_hash column
+  4. Log backfill event to audit_log with operator_id = 'SYSTEM_BACKFILL'
+     and a reference to CR-2291
+
+Complications:
+  - ~14% of pre-v0.6 records have NO linked source image. The original
+    image was apparently never stored, just the transcription text.
+    What do we hash? The transcription itself? I don't think that satisfies
+    the ordinance but I also can't find anywhere it says it doesn't.
+  - Farida checked and 3 of our cemetery partners no longer have API
+    access for historical image retrieval. Those records are probably
+    just... unresolvable. We may need a formal exception filed.
+  - Backfill script exists at scripts/backfill_cr2291.py — DO NOT RUN
+    in prod without Deborah's sign-off. She knows why.
+
+Blockers:
+  - Deborah M. has not provided written sign-off on the backfill approach
+    as of the time of this writing (2024-03-07). She was supposed to
+    review it in the Jan 2024 sprint and then February happened.
+    I've emailed her twice. I'm not emailing a third time.
+  - Legal hasn't confirmed whether the "formal exception" pathway for
+    unresolvable records actually exists under 18.42.110 or if I made
+    that up based on a similar clause in a different county's code.
+    I think I made it up. Merde.
+
+Resolution criteria:
+  - Written sign-off from Deborah (email or JIRA comment counts)
+  - Legal opinion on unresolvable records (even a 1-sentence email, c'mon)
+  - Successful dry-run of backfill script on staging with < 0.5% error rate
+  - County clerk acknowledgment (optional but would be nice)
+
+=======================================================================
+TODO LIST — COMPLIANCE
+=======================================================================
+
+[BLOCKED since 2024-03-14] CR-2291 backfill — waiting on Deborah. see above.
+  I am not responsible for what happens if this sits past Q2.
+
+[TODO] Alameda audit log immutability fix — JIRA-8827
+  append-only table or separate audit service. pick one. someone pick one.
+
+[TODO] Maricopa ARS §32-2194.05 — actually read it
+  Tomasz said it's 11 pages. ugh.
+
+[TODO] King County consent checkbox for next-of-kin fields
+  raj says 2 days of work. I say 2 weeks. we'll see who's right in June.
+
+[DONE-ish] Santa Clara 18.42.110 fields — compliant for post-v0.6 records
+  still not compliant for legacy. that's CR-2291. see above. forever.
+
+[TODO] Data retention policy document for end users
+  Deborah was also supposed to draft this. I'm sensing a pattern.
+
+=======================================================================
+NOTES / MISC
+=======================================================================
+
+- the 72-year retention figure from Santa Clara comes up constantly in
+  demos and people always think it's a typo. it's not. cemeteries are
+  weird. this is fine.
+
+- If anyone from legal reads this: hi. please respond to my emails.
+
+- v1.2 changelog says we added "full compliance mode" — that was
+  marketing language, not engineering language. we added a flag that
+  disables the fields we're not compliant on so the UI looks cleaner.
+  это не одно и то же. just for the record.
+
+- stele_records table currently has ~2.3M rows in prod. backfill will
+  take time. Farida estimated ~6 hours with rate limiting on the image
+  APIs. I think it's more like 18. nobody listened.
+
+rg / last edited 2024-03-07 23:41 local
